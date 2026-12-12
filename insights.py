@@ -48,7 +48,8 @@ SELECT e.id, e.title, e.tiktok_id, e.frame0, e.exp, e.pub, e.study, e.study_sig,
        COALESCE(sr.fyp_pct, (sr.sources ->> 'for_you')::real) AS fyp_pct,
        COALESCE(sr.retention, '[]'::jsonb) AS retention, sr.ret_src, sn.label AS snap_label, sn.taken_at,
        (SELECT count(*) FROM captures c WHERE c.episode_id = e.id) AS n_captures,
-       (SELECT b.data -> 'lines' FROM breakdowns b WHERE b.episode_id = e.id AND b.status = 'ok') AS real_lines
+       (SELECT b.data -> 'lines' FROM breakdowns b WHERE b.episode_id = e.id AND b.status = 'ok') AS real_lines,
+       (SELECT (b.data -> 'medidas' ->> 'palabras_por_segundo')::float FROM breakdowns b WHERE b.episode_id = e.id AND b.status = 'ok') AS real_wps
 FROM episodes e
 JOIN series s ON s.id = e.series_id
 LEFT JOIN LATERAL (SELECT * FROM snapshots WHERE episode_id = e.id ORDER BY taken_at DESC LIMIT 1) sn ON true
@@ -289,18 +290,20 @@ def sin_duplicados(data):
 
 
 def measured_wps(data=None, series_id=None):
-    """Palabras por segundo reales: guion/duración en vídeos con curva exacta. Con 3 o más vídeos de la serie usa sus 5 últimos
-    (cada serie se graba a un ritmo distinto); si no, la mediana de la cuenta. None si hay pocos datos."""
+    """Palabras por segundo reales. Si el vídeo está desglosado se usa lo medido en su audio; si no, guion/duración con curva exacta.
+    Con 3 o más vídeos de la serie usa sus 3 últimos (el ritmo cambia de serie a serie y con el tiempo); si no, la mediana de la cuenta."""
     vals, propios = [], []
     for r in sin_duplicados(data if data is not None else rows()):
         dur, n = r.get("ep_duration"), (r.get("features") or {}).get("n_words")
-        if r.get("ret_src") == "tiktok" and dur and dur >= 30 and n and n >= 60:
-            vals.append(n / dur)
-            if series_id is not None and r["series_id"] == series_id:
-                propios.append((r.get("published_at") or r["created_at"], n / dur))
+        v = r.get("real_wps") or ((n / dur) if (r.get("ret_src") == "tiktok" and dur and dur >= 30 and n and n >= 60) else None)
+        if not v or not (1.2 <= v <= 4.5):
+            continue
+        vals.append(v)
+        if series_id is not None and r["series_id"] == series_id:
+            propios.append((r.get("published_at") or r["created_at"], v))
     if len(propios) >= 3:
-        ult = sorted(v for _, v in sorted(propios)[-5:])
-        return round(ult[len(ult) // 2], 2)
+        ult = sorted(v for _, v in sorted(propios)[-3:])
+        return round(ult[1], 2)
     if len(vals) < 10:
         return None
     vals.sort()
