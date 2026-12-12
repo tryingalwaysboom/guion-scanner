@@ -461,6 +461,53 @@ def get(eid):
     return db.query("SELECT status, data, error, paso, updated_at FROM breakdowns WHERE episode_id = %s", (eid,), one=True)
 
 
+MEDIDAS = [("primera_palabra_s", "Segundo en que suena la primera palabra", "s"), ("palabras_por_segundo", "Ritmo de voz", "palabras/s"),
+           ("linea_media_s", "Duración media de cada línea", "s"), ("narradora_pct", "Parte del tiempo que habla la narradora", "%"),
+           ("cortes_por_10s", "Cortes secos de plano cada 10 s", ""), ("cortes_primeros_5s", "Cortes en los 5 primeros segundos", ""),
+           ("segundos_con_cambio_pct", "Segundos en que la imagen cambia", "%"), ("imagen_quieta_mas_larga_s", "Imagen quieta más larga", "s"),
+           ("silencio_total_s", "Silencio total", "s")]
+
+
+def patterns():
+    """Cruza las medidas del desglose con la retención real: para cada medida, parte los vídeos en mitad alta y mitad baja
+    y compara cómo retuvo cada mitad. Son indicios (pocos vídeos, y una cosa puede ir con otra), no causas."""
+    rows = {r["id"]: r for r in insights.sin_duplicados(insights.rows())}
+    data = []
+    for b in db.query("SELECT episode_id, data FROM breakdowns WHERE status = 'ok'"):
+        r, m = rows.get(b["episode_id"]), dict((b["data"] or {}).get("medidas") or {})
+        if not r or not m.get("duracion") or insights.curve_state(r) != "verificada":
+            continue
+        ret, dur = r["retention"], m["duracion"]
+        r5, r20 = insights.ret_at(ret, 5), insights.ret_at(ret, 20)
+        fin = insights.ret_at(ret, dur - 2)
+        if r5 is None:
+            continue
+        m["narradora_pct"] = next((v for k, v in (m.get("voces_pct") or {}).items() if k.lower().startswith("narr")), None)
+        data.append({"m": m, "r5": r5, "arranque": (r20 / r5 * 100) if r20 and r5 else None,
+                     "resto": ((fin / r20) ** (10.0 / max(1.0, dur - 22)) * 100) if fin and r20 and dur > 40 else None})
+    out = []
+    salidas = [("r5", "queda a los 5 s", "%"), ("arranque", "conserva del s 5 al 20", "%"), ("resto", "conserva cada 10 s después del s 20", "%")]
+    med = lambda xs: sorted(xs)[len(xs) // 2]
+    for key, label, unit in MEDIDAS:
+        vals = [d for d in data if d["m"].get(key) is not None]
+        if len(vals) < 12:
+            continue
+        corte = med([d["m"][key] for d in vals])
+        alto, bajo = [d for d in vals if d["m"][key] > corte], [d for d in vals if d["m"][key] <= corte]
+        if len(alto) < 5 or len(bajo) < 5:
+            continue
+        for sk, slabel, _ in salidas:
+            a, b_ = [d[sk] for d in alto if d[sk] is not None], [d[sk] for d in bajo if d[sk] is not None]
+            if len(a) < 5 or len(b_) < 5:
+                continue
+            dif = med(a) - med(b_)
+            if abs(dif) >= 3:
+                out.append({"medida": label, "unit": unit, "corte": round(corte, 2), "salida": slabel, "alto": round(med(a), 1), "bajo": round(med(b_), 1),
+                            "dif": round(dif, 1), "n_alto": len(a), "n_bajo": len(b_), "key": key})
+    out.sort(key=lambda x: -abs(x["dif"]))
+    return {"n": len(data), "items": out[:10]}
+
+
 def parts():
     """Lo que el generador aprende de los vídeos desglosados: medidas de ritmo e imagen frente a retención."""
     rows = {r["id"]: r for r in insights.sin_duplicados(insights.rows())}
@@ -482,6 +529,13 @@ def parts():
                 + f": primera palabra en el s {m.get('primera_palabra_s')}, {m.get('palabras_por_segundo')} palabras/s, línea media {m.get('linea_media_s')} s, "
                   f"{m.get('cortes_por_10s')} cortes secos cada 10 s ({m.get('cortes_primeros_5s')} en los 5 primeros), la imagen cambia en el {m.get('segundos_con_cambio_pct', '?')} % de los segundos, imagen quieta más larga {m.get('imagen_quieta_mas_larga_s', '?')} s, "
                   f"voces {m.get('voces_pct')}\n")
+    try:
+        pat = patterns()
+        if pat["items"]:
+            out += f"Indicios del desglose ({pat['n']} vídeos; son correlaciones, no reglas):\n" + "\n".join(
+                f"  · {x['medida']} por encima de {x['corte']} {x['unit']}: {x['salida']} {x['alto']} % frente a {x['bajo']} % ({x['n_alto']} y {x['n_bajo']} vídeos)" for x in pat["items"][:5]) + "\n"
+    except Exception:
+        pass
     ult = [c for i in items[:3] for c in i["cambios"][:2]]
     if ult:
         out += "Cambios que pidió el análisis de los vídeos más vistos:\n" + "\n".join(f"  · {c}" for c in ult[:6])

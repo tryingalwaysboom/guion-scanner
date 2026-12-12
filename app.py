@@ -944,7 +944,11 @@ def playbook():
         receta = brain.recipe(request.args.get("serie", type=int))
     except Exception:
         receta = {"n": 0, "segments": []}
-    return render_template("playbook.html", receta=receta, rseries=db.query("SELECT id, name FROM series ORDER BY name"), rsel=request.args.get("serie", type=int), rules=rules, cov=cov, top=ranked[:5], summary=db.get_settings().get("study_summary") or {}, account=db.get_settings().get("study_account") or {},
+    try:
+        patrones = desglose.patterns()
+    except Exception:
+        patrones = {"n": 0, "items": []}
+    return render_template("playbook.html", patrones=patrones, receta=receta, rseries=db.query("SELECT id, name FROM series ORDER BY name"), rsel=request.args.get("serie", type=int), rules=rules, cov=cov, top=ranked[:5], summary=db.get_settings().get("study_summary") or {}, account=db.get_settings().get("study_account") or {},
                            job=study.status(), running=study.is_running(), sc=sc,
                            bottom=ranked[-5:][::-1] if len(ranked) > 10 else [])
 

@@ -1,5 +1,10 @@
 {% extends "base.html" %}{% block body %}
 <h1>Playbook</h1>
+<div class="card"><b>🎞 Patrones del desglose</b>
+<p class="sub">Con {{ patrones.n }} vídeos desglosados y curva verificada. Para cada medida del audio y de la imagen se parten los vídeos en mitad alta y mitad baja y se compara cómo retuvo cada mitad. Son indicios: pocos vídeos, y una medida puede ir acompañada de otra.</p>
+{% if patrones['items'] %}<div style="overflow-x:auto"><table><tr><th>Medida</th><th>Resultado</th><th>Mitad alta</th><th>Mitad baja</th></tr>
+{% for x in patrones['items'] %}<tr><td>{{ x.medida }} <span class="sub">(corte: {{ x.corte }} {{ x.unit }})</span></td><td>{{ x.salida }}</td><td style="color:var(--{{ 'ok' if x.dif > 0 else 'bad' }})">{{ x.alto }} % <span class="sub">n={{ x.n_alto }}</span></td><td style="color:var(--{{ 'ok' if x.dif < 0 else 'bad' }})">{{ x.bajo }} % <span class="sub">n={{ x.n_bajo }}</span></td></tr>{% endfor %}</table></div>
+{% else %}<p class="sub">Aún no hay diferencias claras, o faltan vídeos desglosados (mínimo 12 con curva verificada).</p>{% endif %}</div>
 <div class="card"><b>🧪 Receta actual</b><p class="sub">Lo que el generador copia hoy: para cada tramo del vídeo, el guion real que mejor conservó al público. Sale de todos tus vídeos con guion y curva verificada, de cualquier serie ({{ receta.n }} ahora mismo); cuantos más cargues, mejor receta. El modelo de cada tramo sale de la mitad de vídeos con más vistas.</p>
 
 {% for s in receta.segments %}<details><summary><b>{{ s.label }}</b> <span class="sub">· mejor: {{ s.best.title[:38] }}{% if s.best.serie %} [{{ s.best.serie[:22] }}]{% endif %} · conserva {{ s.best.keep|num }} {{ s.unit or '%' }} (media {{ s.avg|num }}){% if s.best.views %} · {{ s.best.views|num }} vistas{% endif %}</span></summary>
